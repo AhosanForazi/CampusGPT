@@ -22,6 +22,32 @@ async function getSqlite() {
   return sqliteDb;
 }
 
+function mapSupabaseProfile(row, fallbackUser = null) {
+  if (!row && !fallbackUser) return null;
+  if (!row) {
+    return {
+      id: fallbackUser.id,
+      email: fallbackUser.email || '',
+      fullName: fallbackUser.fullName || '',
+      department: '',
+      studentId: '',
+      avatarUrl: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+  }
+  return {
+    id: row.id,
+    email: row.email || fallbackUser?.email || '',
+    fullName: row.full_name || '',
+    department: row.department || '',
+    studentId: row.student_id || '',
+    avatarUrl: row.avatar_url || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
 export const store = {
   async checkHealth() {
     if (config.useSupabase) {
@@ -43,35 +69,219 @@ export const store = {
     }
   },
 
-  async getConversation(id) {
+  // ---------------------------------------------------------------------------
+  // User Profile Management (Strictly scoped to verified userId)
+  // ---------------------------------------------------------------------------
+  async getProfile(user) {
+    const userId = user?.id;
+    if (!userId) throw new Error('Authenticated user ID is required.');
+
+    if (config.useSupabase) {
+      const sb = getSupabase();
+      const { data, error } = await sb
+        .from('profiles')
+        .select('id, email, full_name, department, student_id, avatar_url, created_at, updated_at')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) throw error;
+      if (data) return mapSupabaseProfile(data, user);
+
+      // Initialize missing profile lazily from verified Auth identity
+      const now = new Date().toISOString();
+      const { data: created, error: insertErr } = await sb
+        .from('profiles')
+        .upsert(
+          {
+            id: userId,
+            email: user.email || '',
+            full_name: user.fullName || '',
+            created_at: now,
+            updated_at: now
+          },
+          { onConflict: 'id' }
+        )
+        .select('id, email, full_name, department, student_id, avatar_url, created_at, updated_at')
+        .single();
+      if (insertErr) throw insertErr;
+      return mapSupabaseProfile(created, user);
+    }
+
+    const db = await getSqlite();
+    let row = db
+      .prepare('SELECT id, email, full_name, department, student_id, avatar_url, created_at, updated_at FROM profiles WHERE id = ?')
+      .get(userId);
+    if (!row) {
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO profiles (id, email, full_name, department, student_id, created_at, updated_at)
+         VALUES (?, ?, ?, '', '', ?, ?)`
+      ).run(userId, user.email || '', user.fullName || '', now, now);
+      row = db
+        .prepare('SELECT id, email, full_name, department, student_id, avatar_url, created_at, updated_at FROM profiles WHERE id = ?')
+        .get(userId);
+    }
+    return mapSupabaseProfile(row, user);
+  },
+
+  async upsertProfile(user, { fullName, department, studentId }) {
+    const userId = user?.id;
+    if (!userId) throw new Error('Authenticated user ID is required.');
+    const now = new Date().toISOString();
+
+    if (config.useSupabase) {
+      const sb = getSupabase();
+      const { data, error } = await sb
+        .from('profiles')
+        .upsert(
+          {
+            id: userId,
+            email: user.email || '',
+            full_name: fullName,
+            department,
+            student_id: studentId,
+            updated_at: now
+          },
+          { onConflict: 'id' }
+        )
+        .select('id, email, full_name, department, student_id, avatar_url, created_at, updated_at')
+        .single();
+      if (error) throw error;
+      return mapSupabaseProfile(data, user);
+    }
+
+    const db = await getSqlite();
+    db.prepare(
+      `INSERT INTO profiles (id, email, full_name, department, student_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         email = excluded.email,
+         full_name = excluded.full_name,
+         department = excluded.department,
+         student_id = excluded.student_id,
+         updated_at = excluded.updated_at`
+    ).run(userId, user.email || '', fullName, department, studentId, now, now);
+
+    const row = db
+      .prepare('SELECT id, email, full_name, department, student_id, avatar_url, created_at, updated_at FROM profiles WHERE id = ?')
+      .get(userId);
+    return mapSupabaseProfile(row, user);
+  },
+
+  async deleteUserAccountData(userId) {
+    if (!userId) throw new Error('Authenticated user ID is required.');
+
+    if (config.useSupabase) {
+      const sb = getSupabase();
+      const { data: userConvs, error: listErr } = await sb
+        .from('conversations')
+        .select('id')
+        .eq('owner_user_id', userId);
+      if (listErr) throw listErr;
+
+      const convIds = (userConvs || []).map(c => c.id);
+      if (convIds.length > 0) {
+        const { error: msgErr } = await sb.from('messages').delete().in('conversation_id', convIds);
+        if (msgErr) throw msgErr;
+      }
+
+      const { error: convErr } = await sb.from('conversations').delete().eq('owner_user_id', userId);
+      if (convErr) throw convErr;
+
+      const { error: profErr } = await sb.from('profiles').delete().eq('id', userId);
+      if (profErr) throw profErr;
+
+      const { error: authErr } = await sb.auth.admin.deleteUser(userId);
+      if (authErr) throw authErr;
+      return;
+    }
+
+    const db = await getSqlite();
+    const convIds = db.prepare('SELECT id FROM conversations WHERE owner_user_id = ?').all(userId).map(r => r.id);
+    for (const cid of convIds) {
+      db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(cid);
+    }
+    db.prepare('DELETE FROM conversations WHERE owner_user_id = ?').run(userId);
+    db.prepare('DELETE FROM profiles WHERE id = ?').run(userId);
+  },
+
+  // ---------------------------------------------------------------------------
+  // Conversation & Message Operations (Strictly Enforced Ownership)
+  // ---------------------------------------------------------------------------
+  async getConversation(id, ownerUserId) {
+    if (!id || !ownerUserId) return null;
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { data, error } = await sb
         .from('conversations')
-        .select('id, title, created_at, updated_at')
+        .select('id, owner_user_id, title, created_at, updated_at')
         .eq('id', id)
+        .eq('owner_user_id', ownerUserId)
         .maybeSingle();
       if (error) throw error;
       return data;
     }
+
     const db = await getSqlite();
-    return db.prepare('SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?').get(id);
+    return db
+      .prepare('SELECT id, owner_user_id, title, created_at, updated_at FROM conversations WHERE id = ? AND owner_user_id = ?')
+      .get(id, ownerUserId);
   },
 
-  async createConversation(id, title, now) {
+  async createConversation(id, ownerUserId, title, now) {
+    if (!ownerUserId) throw new Error('ownerUserId is required to create a conversation.');
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { error } = await sb
         .from('conversations')
-        .insert({ id, title, created_at: now, updated_at: now });
+        .insert({ id, owner_user_id: ownerUserId, title, created_at: now, updated_at: now });
       if (error) throw error;
       return;
     }
     const db = await getSqlite();
-    db.prepare('INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, title, now, now);
+    db.prepare('INSERT INTO conversations (id, owner_user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, ownerUserId, title, now, now);
   },
 
-  async getPriorMessages(conversationId, limit = 10) {
+  async renameConversation(id, ownerUserId, title, now) {
+    if (!id || !ownerUserId) return null;
+
+    if (config.useSupabase) {
+      const sb = getSupabase();
+      const { data, error } = await sb
+        .from('conversations')
+        .update({ title, updated_at: now })
+        .eq('id', id)
+        .eq('owner_user_id', ownerUserId)
+        .select('id, title, created_at, updated_at')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return {
+        id: data.id,
+        title: data.title,
+        createdAt: data.created_at,
+        updatedAt: data.updated_at
+      };
+    }
+
+    const db = await getSqlite();
+    const res = db
+      .prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?')
+      .run(title, now, id, ownerUserId);
+    if (!res.changes) return null;
+
+    const updated = db
+      .prepare('SELECT id, title, created_at as createdAt, updated_at as updatedAt FROM conversations WHERE id = ? AND owner_user_id = ?')
+      .get(id, ownerUserId);
+    return updated || null;
+  },
+
+  async getPriorMessages(conversationId, ownerUserId, limit = 10) {
+    const owned = await this.getConversation(conversationId, ownerUserId);
+    if (!owned) return [];
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { data, error } = await sb
@@ -92,7 +302,14 @@ export const store = {
     `).all(conversationId, limit);
   },
 
-  async saveMessage({ id, conversationId, role, content, sources = null, retrieval = null, createdAt }) {
+  async saveMessage({ id, conversationId, ownerUserId, role, content, sources = null, retrieval = null, createdAt }) {
+    const owned = await this.getConversation(conversationId, ownerUserId);
+    if (!owned) {
+      const err = new Error('Conversation not found or access denied.');
+      err.statusCode = 404;
+      throw err;
+    }
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { error } = await sb.from('messages').insert({
@@ -122,23 +339,32 @@ export const store = {
     );
   },
 
-  async updateConversationTimestamp(id, updatedAt) {
+  async updateConversationTimestamp(id, ownerUserId, updatedAt) {
+    if (!id || !ownerUserId) return;
     if (config.useSupabase) {
       const sb = getSupabase();
-      const { error } = await sb.from('conversations').update({ updated_at: updatedAt }).eq('id', id);
+      const { error } = await sb
+        .from('conversations')
+        .update({ updated_at: updatedAt })
+        .eq('id', id)
+        .eq('owner_user_id', ownerUserId);
       if (error) throw error;
       return;
     }
     const db = await getSqlite();
-    db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(updatedAt, id);
+    db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ? AND owner_user_id = ?')
+      .run(updatedAt, id, ownerUserId);
   },
 
-  async listConversations() {
+  async listConversations(ownerUserId) {
+    if (!ownerUserId) return [];
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { data, error } = await sb
         .from('conversations')
         .select('id, title, created_at, updated_at')
+        .eq('owner_user_id', ownerUserId)
         .order('updated_at', { ascending: false })
         .limit(50);
       if (error) throw error;
@@ -159,17 +385,21 @@ export const store = {
         (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as messageCount,
         (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY created_at DESC LIMIT 1) as lastMessage
       FROM conversations c
+      WHERE c.owner_user_id = ?
       ORDER BY c.updated_at DESC
-    `).all();
+    `).all(ownerUserId);
   },
 
-  async getConversationMessages(id) {
+  async getConversationMessages(conversationId, ownerUserId) {
+    const owned = await this.getConversation(conversationId, ownerUserId);
+    if (!owned) return null;
+
     if (config.useSupabase) {
       const sb = getSupabase();
       const { data, error } = await sb
         .from('messages')
         .select('id, role, content, sources_json, retrieval_json, feedback, created_at')
-        .eq('conversation_id', id)
+        .eq('conversation_id', conversationId)
         .order('created_at', { ascending: true });
       if (error) throw error;
       return (data || []).map(m => {
@@ -192,7 +422,7 @@ export const store = {
       FROM messages
       WHERE conversation_id = ?
       ORDER BY created_at ASC
-    `).all(id);
+    `).all(conversationId);
     return rawMessages.map(m => {
       const retrieval = m.retrieval_json ? JSON.parse(m.retrieval_json) : null;
       return {
@@ -208,42 +438,116 @@ export const store = {
     });
   },
 
-  async deleteConversation(id) {
+  async deleteConversation(id, ownerUserId) {
+    const owned = await this.getConversation(id, ownerUserId);
+    if (!owned) return false;
+
     if (config.useSupabase) {
       const sb = getSupabase();
-      await sb.from('messages').delete().eq('conversation_id', id);
-      const { error } = await sb.from('conversations').delete().eq('id', id);
+      const { error: msgErr } = await sb.from('messages').delete().eq('conversation_id', id);
+      if (msgErr) throw msgErr;
+      const { error } = await sb
+        .from('conversations')
+        .delete()
+        .eq('id', id)
+        .eq('owner_user_id', ownerUserId);
       if (error) throw error;
-      return;
+      return true;
     }
     const db = await getSqlite();
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
-    db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+    const res = db.prepare('DELETE FROM conversations WHERE id = ? AND owner_user_id = ?').run(id, ownerUserId);
+    return res.changes > 0;
   },
 
-  async recordFeedback(messageId, feedback) {
+  async deleteMessage(conversationId, messageId, ownerUserId) {
+    const owned = await this.getConversation(conversationId, ownerUserId);
+    if (!owned) return false;
+
     if (config.useSupabase) {
       const sb = getSupabase();
-      const { error } = await sb.from('messages').update({ feedback }).eq('id', messageId);
+      const { data, error } = await sb
+        .from('messages')
+        .delete()
+        .eq('id', messageId)
+        .eq('conversation_id', conversationId)
+        .select('id');
       if (error) throw error;
-      return;
+      return Array.isArray(data) && data.length > 0;
     }
+
     const db = await getSqlite();
-    db.prepare('UPDATE messages SET feedback = ? WHERE id = ?').run(feedback, messageId);
+    const res = db
+      .prepare('DELETE FROM messages WHERE id = ? AND conversation_id = ?')
+      .run(messageId, conversationId);
+    return res.changes > 0;
   },
 
-  async clearAllChats() {
+  async recordFeedback(messageId, ownerUserId, feedback) {
+    if (!messageId || !ownerUserId) return false;
+
     if (config.useSupabase) {
       const sb = getSupabase();
-      await sb.from('messages').delete().neq('id', '');
-      await sb.from('conversations').delete().neq('id', '');
+      const { data: msg, error: findErr } = await sb
+        .from('messages')
+        .select('id, conversation_id')
+        .eq('id', messageId)
+        .maybeSingle();
+      if (findErr) throw findErr;
+      if (!msg) return false;
+
+      const owned = await this.getConversation(msg.conversation_id, ownerUserId);
+      if (!owned) return false;
+
+      const { error } = await sb
+        .from('messages')
+        .update({ feedback })
+        .eq('id', messageId)
+        .eq('conversation_id', msg.conversation_id);
+      if (error) throw error;
+      return true;
+    }
+
+    const db = await getSqlite();
+    const msg = db.prepare('SELECT id, conversation_id FROM messages WHERE id = ?').get(messageId);
+    if (!msg) return false;
+    const owned = await this.getConversation(msg.conversation_id, ownerUserId);
+    if (!owned) return false;
+    db.prepare('UPDATE messages SET feedback = ? WHERE id = ? AND conversation_id = ?')
+      .run(feedback, messageId, msg.conversation_id);
+    return true;
+  },
+
+  async clearUserChats(ownerUserId) {
+    if (!ownerUserId) throw new Error('ownerUserId is required.');
+
+    if (config.useSupabase) {
+      const sb = getSupabase();
+      const { data: convs, error: listErr } = await sb
+        .from('conversations')
+        .select('id')
+        .eq('owner_user_id', ownerUserId);
+      if (listErr) throw listErr;
+      const convIds = (convs || []).map(c => c.id);
+      if (convIds.length > 0) {
+        const { error: mErr } = await sb.from('messages').delete().in('conversation_id', convIds);
+        if (mErr) throw mErr;
+      }
+      const { error: cErr } = await sb.from('conversations').delete().eq('owner_user_id', ownerUserId);
+      if (cErr) throw cErr;
       return;
     }
     const db = await getSqlite();
-    db.prepare('DELETE FROM messages').run();
-    db.prepare('DELETE FROM conversations').run();
+    const convIds = db.prepare('SELECT id FROM conversations WHERE owner_user_id = ?').all(ownerUserId).map(r => r.id);
+    for (const cid of convIds) {
+      db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(cid);
+    }
+    db.prepare('DELETE FROM conversations WHERE owner_user_id = ?').run(ownerUserId);
   },
 
+  // ---------------------------------------------------------------------------
+  // Shared Public NSTU Knowledge Documents
+  // ---------------------------------------------------------------------------
   async listDocuments() {
     if (config.useSupabase) {
       const sb = getSupabase();

@@ -1,53 +1,85 @@
 import express from 'express';
 import cors from 'cors';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
+import { createChatRouter } from './routes/chatRoutes.js';
+import { createDocumentRouter } from './routes/documentRoutes.js';
+import { createHealthRouter } from './routes/healthRoutes.js';
+import { createProfileRouter } from './routes/profileRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import chatRoutes from './routes/chatRoutes.js';
-import documentRoutes from './routes/documentRoutes.js';
-import healthRoutes from './routes/healthRoutes.js';
+import { createAuthMiddleware, verifySupabaseAccessToken } from './middleware/auth.js';
+import { buildCorsOptions, createRateLimiter, securityHeaders } from './middleware/security.js';
 
-const app = express();
+export function createApp({
+  verifyTokenFn = verifySupabaseAccessToken,
+  chatRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    keyPrefix: 'chat',
+    message: 'Too many chat requests. Please wait a minute and try again.'
+  }),
+  authActionRateLimiter = createRateLimiter({
+    windowMs: 15 * 60_000,
+    max: 20,
+    keyPrefix: 'auth-action',
+    message: 'Too many account requests. Please try again later.'
+  }),
+  apiRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 120,
+    keyPrefix: 'api',
+    message: 'Too many API requests. Please slow down.'
+  }),
+  ragOverride = null
+} = {}) {
+  const app = express();
+  const requireAuth = createAuthMiddleware({ verifyTokenFn });
 
-// Middleware
-app.use(cors({
-  origin: '*', // Allow all origins for local development
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  if (!config.useSupabase) {
+    fs.mkdirSync(config.uploadDir, { recursive: true });
+  }
 
-// API Routes
-app.use('/api', chatRoutes);
-app.use('/api', documentRoutes);
-app.use('/api', healthRoutes);
+  app.use(securityHeaders);
+  app.use(cors(buildCorsOptions(config)));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+  app.use('/api', apiRateLimiter);
 
-// Root endpoint
-app.get('/', (req, res) => {
-  res.json({
-    service: 'CampusGPT Backend API',
-    status: 'online',
-    version: '1.0.0',
-    endpoints: [
-      '/api/chat',
-      '/api/chat/history',
-      '/api/documents',
-      '/api/health'
-    ]
+  app.get('/', (req, res) => {
+    res.json({
+      service: 'CampusGPT Backend API',
+      status: 'online',
+      version: '2.0.0',
+      authRequired: true,
+      endpoints: ['/api/chat', '/api/chat/history', '/api/profile', '/api/documents', '/api/health']
+    });
   });
-});
 
-// Centralized error handling
-app.use(errorHandler);
+  app.use('/api', createChatRouter({ requireAuth, chatRateLimiter, ragOverride }));
+  app.use('/api', createProfileRouter({ requireAuth, authActionRateLimiter }));
+  app.use('/api', createDocumentRouter({ requireAuth }));
+  app.use('/api', createHealthRouter({ requireAuth }));
 
-// Start server
-app.listen(config.port, () => {
-  console.log(`========================================================`);
-  console.log(`🚀 CampusGPT Backend running on port ${config.port}`);
-  console.log(`🗄️  RAG & Storage Mode: ${config.useSupabase ? 'Supabase + pgvector (Production)' : `Local Python RAG (${config.ragServiceUrl}) + SQLite`}`);
-  console.log(`🧠 AI Model: ${config.geminiModel} (Key configured: ${config.hasGeminiKey})`);
-  console.log(`========================================================`);
-});
+  app.use((req, res) => {
+    res.status(404).json({ success: false, error: 'Endpoint not found.' });
+  });
 
-export default app;
+  app.use(errorHandler);
+  return app;
+}
+
+const isDirectExecution = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isDirectExecution) {
+  const app = createApp();
+  app.listen(config.port, () => {
+    console.log('======================================================');
+    console.log(` CampusGPT Backend Server running on port ${config.port}`);
+    console.log(` Storage/RAG Mode: ${config.useSupabase ? 'Supabase pgvector + Auth' : 'Local SQLite + FastAPI RAG'}`);
+    console.log(` Environment: ${config.nodeEnv}`);
+    console.log('======================================================');
+  });
+}

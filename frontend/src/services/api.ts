@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Conversation, Message, DocumentItem, SystemHealth } from '../types';
+import { Conversation, DocumentItem, SystemHealth, UserProfile } from '../types';
 import { resolveApiBaseUrl } from '../utils/apiConfig';
 
 export const API_BASE_URL = resolveApiBaseUrl({
@@ -7,8 +7,22 @@ export const API_BASE_URL = resolveApiBaseUrl({
   isProd: import.meta.env.PROD
 });
 
-// Safe startup diagnostic (never logs secrets or credentials)
+// Safe startup diagnostic (never logs secrets or tokens)
 console.info(`[CampusGPT] API Base URL: ${API_BASE_URL} (mode: ${import.meta.env.MODE})`);
+
+let getAccessTokenFn: () => Promise<string | null> | string | null = () => null;
+let onUnauthorizedFn: (() => void) | null = null;
+
+export function configureApiAuth({
+  getAccessToken,
+  onUnauthorized
+}: {
+  getAccessToken: () => Promise<string | null> | string | null;
+  onUnauthorized?: () => void;
+}) {
+  getAccessTokenFn = getAccessToken;
+  onUnauthorizedFn = onUnauthorized || null;
+}
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -17,6 +31,24 @@ export const api = axios.create({
     'Content-Type': 'application/json'
   }
 });
+
+api.interceptors.request.use(async (reqConfig) => {
+  const token = await getAccessTokenFn();
+  if (token) {
+    reqConfig.headers.set('Authorization', `Bearer ${token}`);
+  }
+  return reqConfig;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401 && onUnauthorizedFn) {
+      onUnauthorizedFn();
+    }
+    return Promise.reject(error);
+  }
+);
 
 export const chatService = {
   async sendMessage(params: {
@@ -34,6 +66,8 @@ export const chatService = {
     retrieval: any;
     model?: string;
     isFallback?: boolean;
+    quotaExhausted?: boolean;
+    fallbackType?: string | null;
     debugInfo?: any;
   }> {
     const res = await api.post('/chat', params);
@@ -55,12 +89,41 @@ export const chatService = {
     return res.data;
   },
 
+  async renameConversation(id: string, title: string): Promise<Conversation> {
+    const res = await api.patch(`/chat/${encodeURIComponent(id)}`, { title });
+    return res.data.conversation;
+  },
+
   async deleteConversation(id: string): Promise<void> {
     await api.delete(`/chat/${encodeURIComponent(id)}`);
   },
 
+  async deleteMessage(conversationId: string, messageId: string): Promise<void> {
+    await api.delete(`/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`);
+  },
+
   async submitFeedback(messageId: string, feedback: number): Promise<void> {
     await api.post(`/chat/message/${encodeURIComponent(messageId)}/feedback`, { feedback });
+  }
+};
+
+export const profileService = {
+  async getProfile(): Promise<UserProfile> {
+    const res = await api.get('/profile');
+    return res.data.profile;
+  },
+
+  async updateProfile(payload: {
+    fullName: string;
+    department: string;
+    studentId: string;
+  }): Promise<UserProfile> {
+    const res = await api.put('/profile', payload);
+    return res.data.profile;
+  },
+
+  async deleteAccount(confirmation: string): Promise<void> {
+    await api.delete('/profile', { data: { confirmation } });
   }
 };
 

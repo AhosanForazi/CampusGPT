@@ -18,8 +18,20 @@ export const db = new DatabaseSync(dbPath);
 db.exec(`
   PRAGMA foreign_keys = ON;
 
+  CREATE TABLE IF NOT EXISTS profiles (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    full_name TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL DEFAULT '',
+    student_id TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
+    owner_user_id TEXT,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -82,5 +94,11 @@ for (const [col, def] of [
     db.exec(`ALTER TABLE documents ADD COLUMN ${col} ${def}`);
   }
 }
+
+const existingConvCols = new Set(db.prepare('PRAGMA table_info(conversations)').all().map(r => r.name));
+if (!existingConvCols.has('owner_user_id')) {
+  db.exec('ALTER TABLE conversations ADD COLUMN owner_user_id TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_owner_updated ON conversations(owner_user_id, updated_at DESC)');
 
 console.log(`[Database] SQLite connected and initialized at: ${dbPath}`);

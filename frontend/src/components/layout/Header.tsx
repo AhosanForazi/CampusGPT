@@ -1,16 +1,18 @@
 import React from 'react';
-import { PanelLeft, BookOpen } from 'lucide-react';
+import { PanelLeft, BookOpen, User as UserIcon } from 'lucide-react';
 
 interface HeaderProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   activeTitle?: string;
+  onOpenProfile?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   sidebarOpen,
   onToggleSidebar,
-  activeTitle = 'New Chat'
+  activeTitle = 'New Chat',
+  onOpenProfile
 }) => {
   return (
     <header className="h-14 border-b border-slate-200/70 bg-white/80 backdrop-blur-sm px-4 flex items-center justify-between shrink-0 z-10">
@@ -34,6 +36,16 @@ export const Header: React.FC<HeaderProps> = ({
           <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
           <span className="font-medium">NSTU Knowledge Base</span>
         </div>
+        {onOpenProfile && (
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-indigo-700 hover:bg-slate-50 transition"
+            title="Profile & Account"
+          >
+            <UserIcon className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </header>
   );

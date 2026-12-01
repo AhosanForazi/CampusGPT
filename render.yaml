@@ -22,6 +22,8 @@ services:
         sync: false
       - key: CLIENT_URL
         sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://campus-gpt-delta.vercel.app,http://localhost:5173
       - key: TOP_K
         value: "6"
       - key: SIMILARITY_THRESHOLD

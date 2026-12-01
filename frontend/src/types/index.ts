@@ -1,3 +1,14 @@
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  department: string;
+  studentId: string;
+  avatarUrl?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SourceItem {
   documentId: string;
   documentName: string;

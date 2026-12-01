@@ -16,6 +16,10 @@ export const config = {
   port: parseInt(process.env.PORT || '5000', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean),
   ragServiceUrl: process.env.RAG_SERVICE_URL || 'http://localhost:8000',
   sqliteDbPath: process.env.SQLITE_DB_PATH || './data/database/campusgpt.db',
   uploadDir: process.env.UPLOAD_DIR || './data/uploads',

@@ -1,17 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { WelcomeScreen } from './components/chat/WelcomeScreen';
 import { MessageBubble } from './components/chat/MessageBubble';
 import { ChatInput } from './components/chat/ChatInput';
+import { LandingPage } from './components/auth/LandingPage';
+import { LoginPage } from './components/auth/LoginPage';
+import { SignUpPage } from './components/auth/SignUpPage';
+import { ForgotPasswordPage } from './components/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
+import { ProfilePage } from './components/auth/ProfilePage';
 import { Conversation, Message } from './types';
 import { chatService } from './services/api';
+import { useAuth } from './context/AuthContext';
 import { AlertCircle, Loader2 } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const { isLoading: authLoading, session, user, profile, route, navigate, signOut } = useAuth();
 
-  // Conversations State
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [activeTitle, setActiveTitle] = useState('New Chat');
@@ -30,28 +37,82 @@ export const App: React.FC = () => {
     scrollToBottom();
   }, [messages, isSending]);
 
-  const fetchConversations = async () => {
+  const clearLocalChatState = useCallback(() => {
+    setConversations([]);
+    setActiveConversationId(null);
+    setActiveTitle('New Chat');
+    setMessages([]);
+    setErrorMessage(null);
+  }, []);
+
+  const fetchConversations = useCallback(async () => {
+    if (!session?.access_token) {
+      setConversations([]);
+      return;
+    }
     try {
       const list = await chatService.getConversations();
       setConversations(list);
     } catch (e: any) {
-      console.warn('Could not fetch conversations:', e.message);
+      if (e?.response?.status !== 401) {
+        console.warn('Could not fetch conversations:', e.message);
+      }
     }
-  };
+  }, [session?.access_token]);
 
+  // Reset and reload private conversation state whenever verified user changes
   useEffect(() => {
-    fetchConversations();
-  }, []);
+    clearLocalChatState();
+    if (session?.access_token && user?.id) {
+      fetchConversations();
+    }
+  }, [user?.id, session?.access_token, clearLocalChatState, fetchConversations]);
+
+  // Protect authenticated routes cleanly
+  useEffect(() => {
+    if (authLoading) return;
+    if (!session && (route === 'app' || route === 'profile')) {
+      navigate('login');
+    }
+  }, [authLoading, session, route, navigate]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-[100dvh] bg-[#fafafa] flex flex-col items-center justify-center gap-3 text-slate-600">
+        <Loader2 className="w-7 h-7 animate-spin text-indigo-600" />
+        <p className="text-xs font-medium">Restoring your secure CampusGPT session...</p>
+      </div>
+    );
+  }
+
+  // Unauthenticated / Recovery Routes
+  if (!session || !user) {
+    if (route === 'login') return <LoginPage />;
+    if (route === 'signup') return <SignUpPage />;
+    if (route === 'forgot-password') return <ForgotPasswordPage />;
+    if (route === 'reset-password') return <ResetPasswordPage />;
+    return <LandingPage />;
+  }
+
+  // Authenticated special routes
+  if (route === 'reset-password') {
+    return <ResetPasswordPage />;
+  }
+
+  if (route === 'profile') {
+    return <ProfilePage onChatsCleared={clearLocalChatState} />;
+  }
 
   const handleSelectConversation = async (id: string) => {
     try {
+      setErrorMessage(null);
       setIsLoadingMessages(true);
       setActiveConversationId(id);
       const conv = await chatService.getConversation(id);
       setActiveTitle(conv.title);
       setMessages(conv.messages || []);
     } catch (e: any) {
-      setErrorMessage(`Failed to load conversation: ${e.message}`);
+      setErrorMessage(`Failed to load conversation: ${e?.response?.data?.error || e.message}`);
     } finally {
       setIsLoadingMessages(false);
     }
@@ -64,6 +125,18 @@ export const App: React.FC = () => {
     setErrorMessage(null);
   };
 
+  const handleRenameConversation = async (id: string, title: string) => {
+    try {
+      const updated = await chatService.renameConversation(id, title);
+      setConversations(prev => prev.map(c => (c.id === id ? { ...c, title: updated.title } : c)));
+      if (activeConversationId === id) {
+        setActiveTitle(updated.title);
+      }
+    } catch (e: any) {
+      setErrorMessage(`Failed to rename conversation: ${e?.response?.data?.error || e.message}`);
+    }
+  };
+
   const handleDeleteConversation = async (id: string) => {
     try {
       await chatService.deleteConversation(id);
@@ -72,7 +145,7 @@ export const App: React.FC = () => {
         handleNewChat();
       }
     } catch (e: any) {
-      setErrorMessage(`Failed to delete conversation: ${e.message}`);
+      setErrorMessage(`Failed to delete conversation: ${e?.response?.data?.error || e.message}`);
     }
   };
 
@@ -121,7 +194,7 @@ export const App: React.FC = () => {
       const errorMsg: Message = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ **Unable to complete request:** ${errText}\n\nPlease verify that the backend and Python RAG service are running.`,
+        content: `⚠️ **Unable to complete request:** ${errText}`,
         createdAt: new Date().toISOString()
       };
       setMessages(prev => [...prev, errorMsg]);
@@ -139,6 +212,8 @@ export const App: React.FC = () => {
   };
 
   const lastUserQuery = [...messages].reverse().find(m => m.role === 'user')?.content;
+  const userDisplayName = profile?.fullName || user.user_metadata?.full_name || 'NSTU Member';
+  const userEmail = profile?.email || user.email || '';
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-[#fafafa]">
@@ -148,7 +223,15 @@ export const App: React.FC = () => {
         activeConversationId={activeConversationId}
         onSelectConversation={handleSelectConversation}
         onNewChat={handleNewChat}
+        onRenameConversation={handleRenameConversation}
         onDeleteConversation={handleDeleteConversation}
+        userDisplayName={userDisplayName}
+        userEmail={userEmail}
+        onOpenProfile={() => navigate('profile')}
+        onSignOut={async () => {
+          clearLocalChatState();
+          await signOut();
+        }}
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen(!sidebarOpen)}
       />
@@ -160,6 +243,7 @@ export const App: React.FC = () => {
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
           activeTitle={activeTitle}
+          onOpenProfile={() => navigate('profile')}
         />
 
         {/* Chat Body */}

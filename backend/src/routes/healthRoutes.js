@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import { healthController } from '../controllers/healthController.js';
 
-const router = Router();
+export function createHealthRouter({ requireAuth }) {
+  const router = Router();
 
-router.get('/health', healthController.getHealth);
-router.post('/settings/clear-chats', healthController.clearAllChats);
-router.post('/settings/clear-vector', healthController.clearVectorDatabase);
+  router.get('/health', healthController.getHealth);
+  router.post('/settings/clear-chats', requireAuth, healthController.clearMyChats);
+  router.post('/settings/clear-vector', requireAuth, healthController.clearVectorDatabase);
 
-export default router;
+  return router;
+}

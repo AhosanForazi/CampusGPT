@@ -29,12 +29,12 @@ export const healthController = {
     });
   },
 
-  async clearAllChats(req, res, next) {
+  async clearMyChats(req, res, next) {
     try {
-      await store.clearAllChats();
+      await store.clearUserChats(req.user.id);
       res.json({
         success: true,
-        message: 'All chat conversations and history have been cleared.'
+        message: 'Your conversation history has been cleared.'
       });
     } catch (err) {
       next(err);
@@ -43,10 +43,10 @@ export const healthController = {
 
   async clearVectorDatabase(req, res, next) {
     try {
-      if (config.useSupabase) {
-        return res.status(400).json({
+      if (config.useSupabase || config.nodeEnv === 'production') {
+        return res.status(403).json({
           success: false,
-          error: 'Clearing Supabase pgvector is restricted to admin SQL / sync_supabase.py.'
+          error: 'Clearing vector knowledge base is disabled via API in production.'
         });
       }
       const ragRes = await ragClient.clearVectorStore();

@@ -1,8 +1,11 @@
 {
   "name": "campusgpt-backend",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "type": "module",
   "main": "src/app.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node src/app.js",
     "dev": "node --watch src/app.js"

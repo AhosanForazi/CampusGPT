@@ -14,6 +14,9 @@ export const healthController = {
 
     res.json({
       status: overallHealthy ? 'healthy' : 'degraded',
+      version: '2.1.0',
+      commitRef: process.env.RENDER_GIT_COMMIT || 'local',
+      authEndpointsMounted: true,
       mode: config.useSupabase ? 'supabase-pgvector' : 'local-chroma',
       nodeBackend: {
         status: 'online',

@@ -1,7 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
 import { createChatRouter } from './routes/chatRoutes.js';
 import { createDocumentRouter } from './routes/documentRoutes.js';
@@ -11,6 +10,28 @@ import { createAuthRouter } from './routes/authRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createAuthMiddleware, verifySupabaseAccessToken } from './middleware/auth.js';
 import { buildCorsOptions, createRateLimiter, securityHeaders } from './middleware/security.js';
+
+export const MOUNTED_API_ENDPOINTS = [
+  'POST /api/auth/signup',
+  'POST /api/auth/login',
+  'POST /api/auth/refresh',
+  'POST /api/auth/resend',
+  'POST /api/auth/forgot-password',
+  'POST /api/auth/reset-password',
+  'POST /api/auth/logout',
+  'GET /api/auth/session',
+  'POST /api/chat',
+  'GET /api/chat/history',
+  'POST /api/chat/new',
+  'GET /api/chat/:id',
+  'PATCH /api/chat/:id',
+  'DELETE /api/chat/:id',
+  'GET /api/profile',
+  'PUT /api/profile',
+  'DELETE /api/profile',
+  'GET /api/documents',
+  'GET /api/health'
+];
 
 export function createApp({
   verifyTokenFn = verifySupabaseAccessToken,
@@ -55,9 +76,19 @@ export function createApp({
     res.json({
       service: 'CampusGPT Backend API',
       status: 'online',
-      version: '2.0.0',
+      version: '2.1.0',
+      commitRef: process.env.RENDER_GIT_COMMIT || 'local',
       authRequired: true,
-      endpoints: ['/api/chat', '/api/chat/history', '/api/profile', '/api/documents', '/api/health']
+      authEndpointsMounted: true,
+      endpoints: [
+        '/api/auth/signup',
+        '/api/auth/login',
+        '/api/chat',
+        '/api/chat/history',
+        '/api/profile',
+        '/api/documents',
+        '/api/health'
+      ]
     });
   });
 
@@ -75,14 +106,16 @@ export function createApp({
   return app;
 }
 
-const isDirectExecution = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
-if (isDirectExecution) {
+// Always boot HTTP server unless explicitly disabled for unit tests (`CAMPUSGPT_NO_LISTEN=1`).
+// Avoids brittle `import.meta.url === process.argv[1]` mismatches across symlinks or wrappers on Render.
+if (process.env.CAMPUSGPT_NO_LISTEN !== '1') {
   const app = createApp();
   app.listen(config.port, () => {
     console.log('======================================================');
-    console.log(` CampusGPT Backend Server running on port ${config.port}`);
+    console.log(` CampusGPT Backend Server v2.1.0 running on port ${config.port}`);
     console.log(` Storage/RAG Mode: ${config.useSupabase ? 'Supabase pgvector + Auth' : 'Local SQLite + FastAPI RAG'}`);
-    console.log(` Environment: ${config.nodeEnv}`);
+    console.log(` Environment: ${config.nodeEnv} | Commit: ${process.env.RENDER_GIT_COMMIT || 'local'}`);
+    console.log(` Mounted Routes (${MOUNTED_API_ENDPOINTS.length}): ${MOUNTED_API_ENDPOINTS.join(', ')}`);
     console.log('======================================================');
   });
 }

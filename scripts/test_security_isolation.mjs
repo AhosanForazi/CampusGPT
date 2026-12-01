@@ -13,6 +13,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'campusgpt-sec-'));
 const tmpDbPath = path.join(tmpDir, 'security-test.db');
 
 // Force isolated local SQLite store before importing backend modules
+process.env.CAMPUSGPT_NO_LISTEN = '1';
 process.env.NODE_ENV = 'test';
 process.env.SUPABASE_URL = '';
 process.env.SUPABASE_SERVICE_ROLE_KEY = '';
@@ -141,7 +142,19 @@ async function apiReq(method, pathname, { token = null, body = null, origin = nu
 }
 
 try {
-  // 0. Backend-proxied Supabase Auth routes work cleanly without frontend anon env vars
+  // 0. Backend-proxied Supabase Auth routes & diagnostic route verification
+  const rawRootRes = await fetch(`http://127.0.0.1:${port}/`);
+  const rawRootJson = await rawRootRes.json();
+  assert.equal(rawRootRes.status, 200);
+  assert.equal(rawRootRes.headers.get('x-powered-by'), null, 'x-powered-by must be disabled');
+  assert.equal(rawRootJson.authEndpointsMounted, true);
+  assert.ok(rawRootJson.endpoints.includes('/api/auth/signup'));
+
+  const signupInvalid = await apiReq('POST', '/auth/signup', {
+    body: { email: 'bad', password: '123', fullName: '' }
+  });
+  assert.equal(signupInvalid.status, 400, 'Invalid signup payload must return 400 (never 404)');
+
   const signupRes = await apiReq('POST', '/auth/signup', {
     body: { email: 'newuser@nstu.edu.bd', password: 'StrongPassword123', fullName: 'New Student' }
   });

@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { AuthShell } from './AuthShell';
 
 export const ResetPasswordPage: React.FC = () => {
-  const { updatePassword, session, navigate, isConfigured } = useAuth();
+  const { updatePassword, session, navigate } = useAuth();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -117,8 +117,8 @@ export const ResetPasswordPage: React.FC = () => {
 
           <button
             type="submit"
-            disabled={isSubmitting || !isConfigured}
-            className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2"
+            disabled={isSubmitting}
+            className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2 cursor-pointer"
           >
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>{isSubmitting ? 'Updating password...' : 'Update Password'}</span>

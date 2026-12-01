@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { AuthShell } from './AuthShell';
 
 export const LoginPage: React.FC = () => {
-  const { signIn, resendVerificationEmail, navigate, sessionExpiredNotice, clearSessionExpiredNotice, isConfigured } = useAuth();
+  const { signIn, resendVerificationEmail, navigate, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -138,8 +138,8 @@ export const LoginPage: React.FC = () => {
 
         <button
           type="submit"
-          disabled={isSubmitting || !isConfigured}
-          className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2"
+          disabled={isSubmitting}
+          className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2 cursor-pointer"
         >
           {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
           <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>

@@ -43,12 +43,66 @@ api.interceptors.request.use(async (reqConfig) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error?.response?.status === 401 && onUnauthorizedFn) {
+    const reqUrl = String(error?.config?.url || '');
+    const isAuthAttempt =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/signup') ||
+      reqUrl.includes('/auth/forgot-password') ||
+      reqUrl.includes('/auth/resend');
+    if (error?.response?.status === 401 && !isAuthAttempt && onUnauthorizedFn) {
       onUnauthorizedFn();
     }
     return Promise.reject(error);
   }
 );
+
+export const authService = {
+  async signUp(params: { email: string; password: string; fullName: string; redirectTo?: string }) {
+    const res = await api.post('/auth/signup', params);
+    return res.data as {
+      success: boolean;
+      user: any;
+      session: any;
+      needsEmailVerification: boolean;
+    };
+  },
+
+  async login(params: { email: string; password: string }) {
+    const res = await api.post('/auth/login', params);
+    return res.data as { success: boolean; user: any; session: any };
+  },
+
+  async refresh(refreshToken: string) {
+    const res = await api.post('/auth/refresh', { refreshToken });
+    return res.data as { success: boolean; user: any; session: any };
+  },
+
+  async resendVerification(params: { email: string; redirectTo?: string }) {
+    const res = await api.post('/auth/resend', params);
+    return res.data;
+  },
+
+  async forgotPassword(params: { email: string; redirectTo?: string }) {
+    const res = await api.post('/auth/forgot-password', params);
+    return res.data;
+  },
+
+  async resetPassword(password: string, overrideToken?: string) {
+    const headers = overrideToken ? { Authorization: `Bearer ${overrideToken}` } : undefined;
+    const res = await api.post('/auth/reset-password', { password }, { headers });
+    return res.data;
+  },
+
+  async logout() {
+    await api.post('/auth/logout').catch(() => {});
+  },
+
+  async getSessionUser(overrideToken?: string) {
+    const headers = overrideToken ? { Authorization: `Bearer ${overrideToken}` } : undefined;
+    const res = await api.get('/auth/session', { headers });
+    return res.data as { success: boolean; user: any };
+  }
+};
 
 export const chatService = {
   async sendMessage(params: {

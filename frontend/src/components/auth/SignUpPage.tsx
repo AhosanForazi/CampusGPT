@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { AuthShell } from './AuthShell';
 
 export const SignUpPage: React.FC = () => {
-  const { signUp, resendVerificationEmail, navigate, isConfigured } = useAuth();
+  const { signUp, resendVerificationEmail, navigate } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -156,6 +156,9 @@ export const SignUpPage: React.FC = () => {
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
+          {password.length > 0 && password.length < 8 && (
+            <p className="mt-1 text-[11px] text-amber-600">Use at least 8 characters.</p>
+          )}
         </div>
 
         <div>
@@ -173,12 +176,15 @@ export const SignUpPage: React.FC = () => {
             placeholder="Re-enter your password"
             className="w-full px-3.5 py-2.5 text-sm bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 rounded-xl outline-none transition"
           />
+          {confirmPassword.length > 0 && password !== confirmPassword && (
+            <p className="mt-1 text-[11px] text-red-600">Passwords do not match.</p>
+          )}
         </div>
 
         <button
           type="submit"
-          disabled={isSubmitting || !isConfigured}
-          className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2"
+          disabled={isSubmitting}
+          className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm shadow-indigo-200 transition flex items-center justify-center gap-2 cursor-pointer"
         >
           {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
           <span>{isSubmitting ? 'Creating account...' : 'Create Account'}</span>

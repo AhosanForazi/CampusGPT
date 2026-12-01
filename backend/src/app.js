@@ -7,6 +7,7 @@ import { createChatRouter } from './routes/chatRoutes.js';
 import { createDocumentRouter } from './routes/documentRoutes.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createProfileRouter } from './routes/profileRoutes.js';
+import { createAuthRouter } from './routes/authRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createAuthMiddleware, verifySupabaseAccessToken } from './middleware/auth.js';
 import { buildCorsOptions, createRateLimiter, securityHeaders } from './middleware/security.js';
@@ -31,7 +32,8 @@ export function createApp({
     keyPrefix: 'api',
     message: 'Too many API requests. Please slow down.'
   }),
-  ragOverride = null
+  ragOverride = null,
+  authProxy = undefined
 } = {}) {
   const app = express();
   const requireAuth = createAuthMiddleware({ verifyTokenFn });
@@ -59,6 +61,7 @@ export function createApp({
     });
   });
 
+  app.use('/api', createAuthRouter({ requireAuth, authActionRateLimiter, authProxy }));
   app.use('/api', createChatRouter({ requireAuth, chatRateLimiter, ragOverride }));
   app.use('/api', createProfileRouter({ requireAuth, authActionRateLimiter }));
   app.use('/api', createDocumentRouter({ requireAuth }));

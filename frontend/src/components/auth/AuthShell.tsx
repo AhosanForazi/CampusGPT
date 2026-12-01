@@ -1,5 +1,5 @@
 import React from 'react';
-import { GraduationCap, ArrowLeft, AlertTriangle } from 'lucide-react';
+import { GraduationCap, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 interface AuthShellProps {
@@ -9,7 +9,7 @@ interface AuthShellProps {
 }
 
 export const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children }) => {
-  const { navigate, isConfigured } = useAuth();
+  const { navigate } = useAuth();
 
   return (
     <div className="min-h-[100dvh] bg-gradient-to-br from-[#f8fafc] via-white to-indigo-50/40 flex flex-col justify-center py-8 px-4">
@@ -33,15 +33,6 @@ export const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children 
               <p className="text-xs text-slate-500">{subtitle}</p>
             </div>
           </div>
-
-          {!isConfigured && (
-            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <span>
-                Supabase Auth environment variables (<code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code>) are not configured in this build.
-              </span>
-            </div>
-          )}
 
           {children}
         </div>

@@ -79,12 +79,41 @@ const mockRag = {
   }
 };
 
+const mockAuthProxy = {
+  async signUp({ email, fullName }) {
+    return {
+      user: { id: '33333333-3333-4333-8333-333333333333', email, user_metadata: { full_name: fullName } },
+      session: null,
+      needsEmailVerification: true
+    };
+  },
+  async signInWithPassword({ email }) {
+    return {
+      user: { id: '11111111-1111-4111-8111-111111111111', email, user_metadata: { full_name: 'User A' } },
+      session: { access_token: 'token-user-a', refresh_token: 'refresh-a', expires_in: 3600 }
+    };
+  },
+  async refreshSession() {
+    return {
+      user: { id: '11111111-1111-4111-8111-111111111111', email: 'usera@nstu.edu.bd' },
+      session: { access_token: 'token-user-a', refresh_token: 'refresh-a', expires_in: 3600 }
+    };
+  },
+  async resendVerification() {},
+  async sendPasswordReset() {},
+  async updatePassword({ bearerToken }) {
+    return { id: bearerToken === 'token-user-a' ? '11111111-1111-4111-8111-111111111111' : 'unknown' };
+  },
+  async signOut() {}
+};
+
 const app = createApp({
   verifyTokenFn: verifyTestToken,
   chatRateLimiter: createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'test-chat' }),
   authActionRateLimiter: createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'test-auth' }),
   apiRateLimiter: createRateLimiter({ windowMs: 60_000, max: 200, keyPrefix: 'test-api' }),
-  ragOverride: mockRag
+  ragOverride: mockRag,
+  authProxy: mockAuthProxy
 });
 
 const server = http.createServer(app);
@@ -112,6 +141,26 @@ async function apiReq(method, pathname, { token = null, body = null, origin = nu
 }
 
 try {
+  // 0. Backend-proxied Supabase Auth routes work cleanly without frontend anon env vars
+  const signupRes = await apiReq('POST', '/auth/signup', {
+    body: { email: 'newuser@nstu.edu.bd', password: 'StrongPassword123', fullName: 'New Student' }
+  });
+  assert.equal(signupRes.status, 201);
+  assert.equal(signupRes.json.needsEmailVerification, true);
+
+  const loginRes = await apiReq('POST', '/auth/login', {
+    body: { email: 'usera@nstu.edu.bd', password: 'StrongPassword123' }
+  });
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.json.session.access_token, 'token-user-a');
+
+  const sessRes = await apiReq('GET', '/auth/session', { token: 'token-user-a' });
+  assert.equal(sessRes.status, 200);
+  assert.equal(sessRes.json.user.email, 'usera@nstu.edu.bd');
+
+  const unauthSess = await apiReq('GET', '/auth/session');
+  assert.equal(unauthSess.status, 401);
+
   // 1. Unauthenticated access rejected on all private endpoints (401)
   for (const [method, endpoint, body] of [
     ['GET', '/chat/history', null],

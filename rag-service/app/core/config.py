@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     AUTO_INGEST_DEMO: bool = False
 
     class Config:
-        env_file = ".env"
+        env_file = str(Path(__file__).resolve().parent.parent.parent.parent / ".env")
         extra = "ignore"
 
 

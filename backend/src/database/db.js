@@ -54,6 +54,21 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id);
   CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS query_embedding_cache (
+    cache_key TEXT PRIMARY KEY,
+    normalized_question TEXT NOT NULL,
+    embedding_model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL DEFAULT 768,
+    embedding_json TEXT NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    expires_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_query_embedding_cache_last_accessed
+    ON query_embedding_cache(last_accessed_at DESC);
 `);
 
 // Safe migration for existing SQLite databases

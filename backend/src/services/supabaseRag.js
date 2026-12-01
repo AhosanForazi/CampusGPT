@@ -1,6 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
 import { config } from '../config/env.js';
 import { getSupabase } from '../database/store.js';
+import {
+  EXPECTED_EMBEDDING_DIMENSIONS,
+  EmbeddingQuotaError,
+  formatRetryDuration,
+  queryEmbeddingService
+} from './embeddingService.js';
 
 const CAMPUSGPT_SYSTEM_PROMPT = `
 You are CampusGPT, the official AI University Knowledge Assistant for Noakhali Science and Technology University (NSTU / নোয়াখালী বিজ্ঞান ও প্রযুক্তি বিশ্ববিদ্যালয়).
@@ -56,6 +62,136 @@ function extractAnswerAndFollowups(rawText) {
   return { answer: answer.trim(), followUps };
 }
 
+const GENERAL_FALLBACK_SYSTEM_PROMPT = `
+You are CampusGPT. Official NSTU document retrieval is currently unavailable due to a temporary search-embedding quota limit.
+Provide a brief, helpful, high-level general answer ONLY for basic introductory or conceptual questions.
+STRICT RULES:
+1. Do NOT invent or state specific current dates, deadlines, fees, tuition figures, seat counts, exam schedules, circulars, notices, or official policy rules.
+2. Do NOT fabricate document names, source numbers ([Source 1], etc.), or citations.
+3. Explicitly note that this response is general background information and is not verified against official NSTU documents.
+4. Respond in the same language as the user (English or Bengali).
+`.trim();
+
+const SOURCE_SPECIFIC_PATTERNS = [
+  /\b(notice|notices|circular|circulars|policy|policies|rule|rules|regulation|regulations|ordinance|deadline|deadlines|date|dates|when|schedule|schedules|fee|fees|tuition|scholarship|scholarships|convocation|admission|admissions|exam|exams|examination|result|results|syllabus|tender|noc|grant|grants|seat|seats|portal|pdf|source|sources|document|documents|cite|citation|official|latest|revised|updated|eligible|eligibility|requirement|requirements|registration|register|office order)\b/i,
+  /\b(research\s+cell|how\s+much|how\s+many|last\s+date)\b/i,
+  /(নোটিশ|বিজ্ঞপ্তি|নীতিমালা|নিয়ম|বিধি|অধ্যাদেশ|সমাবর্তন|ভর্তি|পরীক্ষা|ফলাফল|রেজাল্ট|ফি|বেতন|বৃত্তি|তারিখ|কবে|সময়সূচি|আবেদন|আদেশ|প্রজ্ঞাপন|সংশোধিত|গবেষণা|রিসার্চ|আসন|সিলেবাস|দরপত্র|সূত্র|নথি)/
+];
+
+export function isSourceSpecificQuestion(question) {
+  const q = String(question || '').trim();
+  if (!q) return true;
+  return SOURCE_SPECIFIC_PATTERNS.some((re) => re.test(q));
+}
+
+function buildRetrievalUnavailableResponse({ conversationId, k, thresh, startMs, retryAfterSeconds }) {
+  const retryText = formatRetryDuration(retryAfterSeconds);
+  return {
+    success: true,
+    conversationId,
+    answer:
+      `⚠️ **Official Source Retrieval Temporarily Unavailable**\n\n` +
+      `CampusGPT's semantic search embedding quota is temporarily exhausted, so official NSTU documents, notices, and citations cannot be retrieved right now. ` +
+      `Rather than guessing or inventing citations, please retry your official-source question in approximately **${retryText}**.\n\n` +
+      `For immediate official updates, please check:\n` +
+      `- [NSTU Official Website](https://nstu.edu.bd/)\n` +
+      `- [NSTU 3rd Convocation Portal](https://convocation.nstu.edu.bd/)\n` +
+      `- [NSTU Research Cell](https://researchcell.nstu.ac.bd/)`,
+    sources: [],
+    followUps: [],
+    retrieval: {
+      chunksRetrieved: 0,
+      topK: k,
+      similarityThreshold: thresh,
+      executionTimeMs: Date.now() - startMs,
+      embeddingQuotaExhausted: true,
+      retryAfterSeconds,
+      fallbackMode: 'retrieval_unavailable'
+    },
+    model: config.geminiModel,
+    isFallback: true,
+    quotaExhausted: true,
+    fallbackType: 'retrieval_unavailable'
+  };
+}
+
+async function handleEmbeddingQuotaFallback({
+  question,
+  conversationId,
+  k,
+  thresh,
+  startMs,
+  retryAfterSeconds,
+  ai,
+  embeddingService
+}) {
+  if (isSourceSpecificQuestion(question)) {
+    embeddingService.recordFallbackEvent?.('retrieval_unavailable');
+    return buildRetrievalUnavailableResponse({
+      conversationId,
+      k,
+      thresh,
+      startMs,
+      retryAfterSeconds
+    });
+  }
+
+  // Controlled fallback for general / introductory questions (never labeled as official verified RAG output)
+  const retryText = formatRetryDuration(retryAfterSeconds);
+  const candidates = [config.geminiModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean);
+  for (const modelToTry of candidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelToTry,
+        contents: `User Question: ${question}\n\nProvide a concise, high-level general answer without citing unretrieved official documents or stating specific current deadlines/fees.`,
+        config: {
+          systemInstruction: GENERAL_FALLBACK_SYSTEM_PROMPT,
+          temperature: 0.2
+        }
+      });
+
+      const body = (response?.text || '').trim();
+      if (body) {
+        embeddingService.recordFallbackEvent?.('general_unverified');
+        return {
+          success: true,
+          conversationId,
+          answer:
+            `> ⚠️ **Unverified General Fallback Notice:** Official NSTU document retrieval is temporarily unavailable ` +
+            `(search embedding quota limit reached; retry in ~${retryText}). The general overview below is **not** verified against CampusGPT's official NSTU document index and contains no official citations.\n\n` +
+            `${body}`,
+          sources: [],
+          followUps: [],
+          retrieval: {
+            chunksRetrieved: 0,
+            topK: k,
+            similarityThreshold: thresh,
+            executionTimeMs: Date.now() - startMs,
+            embeddingQuotaExhausted: true,
+            retryAfterSeconds,
+            fallbackMode: 'general_unverified'
+          },
+          model: modelToTry,
+          isFallback: true,
+          quotaExhausted: true,
+          fallbackType: 'general_unverified'
+        };
+      }
+    } catch {
+      // Try next generation candidate or fall through safely
+    }
+  }
+
+  embeddingService.recordFallbackEvent?.('retrieval_unavailable');
+  return buildRetrievalUnavailableResponse({
+    conversationId,
+    k,
+    thresh,
+    startMs,
+    retryAfterSeconds
+  });
+}
+
 let genaiClient = null;
 function getGenAI() {
   if (!config.geminiApiKey) return null;
@@ -67,6 +203,7 @@ function getGenAI() {
 
 export const supabaseRag = {
   async getHealth() {
+    const diag = queryEmbeddingService.getDiagnostics();
     try {
       const sb = getSupabase();
       const { count, error } = await sb
@@ -76,44 +213,80 @@ export const supabaseRag = {
       return {
         status: 'healthy',
         geminiConfigured: config.hasGeminiKey,
-        embeddingModel: config.geminiEmbeddingModel,
+        embeddingModel: diag.model,
+        embeddingDimensions: diag.dimensions,
         chromaStatus: 'supabase-pgvector',
-        totalChunks: count || 0
+        totalChunks: count || 0,
+        embeddingCache: {
+          persistentBackend: diag.persistentCacheBackend,
+          l1Size: diag.cacheSize,
+          l1MaxSize: diag.maxCacheSize,
+          hitRatePercent: diag.cacheHitRatePercent,
+          cooldownActive: diag.cooldownActive,
+          cooldownRemainingSeconds: diag.cooldownRemainingSeconds
+        },
+        embeddingQuotaDiagnostics: diag
       };
     } catch (err) {
       return {
         status: 'unhealthy',
         geminiConfigured: config.hasGeminiKey,
-        embeddingModel: config.geminiEmbeddingModel,
+        embeddingModel: diag.model,
+        embeddingDimensions: diag.dimensions,
         chromaStatus: 'supabase-pgvector-error',
+        embeddingQuotaDiagnostics: diag,
         error: err.message
       };
     }
   },
 
-  async query({ question, conversationId, conversationHistory = [], topK, similarityThreshold }) {
+  async query({
+    question,
+    conversationId,
+    conversationHistory = [],
+    topK,
+    similarityThreshold,
+    embeddingService = queryEmbeddingService,
+    supabaseClient = null,
+    genAiClient = null
+  }) {
     const startMs = Date.now();
     const k = topK || config.topK || 6;
     const thresh = typeof similarityThreshold === 'number' ? similarityThreshold : config.supabaseSimilarityThreshold;
 
-    const ai = getGenAI();
+    const ai = genAiClient || getGenAI();
     if (!ai) {
       throw new Error('GEMINI_API_KEY is not configured.');
     }
 
-    // 1. Embed question with Google Gemini Embedding (768-dim)
-    const embedRes = await ai.models.embedContent({
-      model: config.geminiEmbeddingModel,
-      contents: question,
-      config: { outputDimensionality: 768 }
-    });
-    const queryEmbedding = embedRes.embeddings?.[0]?.values;
-    if (!queryEmbedding || !queryEmbedding.length) {
-      throw new Error('Failed to generate query embedding.');
+    // 1. Embed question with cached, quota-aware Google Gemini Embedding (768-dim)
+    let queryEmbedding;
+    try {
+      queryEmbedding = await embeddingService.embedQuery(question);
+    } catch (err) {
+      if (err instanceof EmbeddingQuotaError || err?.isQuotaError) {
+        return handleEmbeddingQuotaFallback({
+          question,
+          conversationId,
+          k,
+          thresh,
+          startMs,
+          retryAfterSeconds: err.retryAfterSeconds,
+          ai,
+          embeddingService
+        });
+      }
+      throw err;
+    }
+
+    if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== EXPECTED_EMBEDDING_DIMENSIONS) {
+      throw new Error(
+        `Query embedding dimension mismatch: expected ${EXPECTED_EMBEDDING_DIMENSIONS}, got ${Array.isArray(queryEmbedding) ? queryEmbedding.length : 0}.`
+      );
     }
 
     // 2. Query Supabase pgvector via match_nstu_chunks RPC
-    const sb = getSupabase();
+    const sb = supabaseClient || getSupabase();
     const { data: matches, error } = await sb.rpc('match_nstu_chunks', {
       query_embedding: queryEmbedding,
       match_threshold: thresh,

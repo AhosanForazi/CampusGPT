@@ -102,3 +102,21 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+
+-- 5. Persistent Query Embedding Cache (768-dim Gemini embeddings: gemini-embedding-001)
+CREATE TABLE IF NOT EXISTS query_embedding_cache (
+  cache_key TEXT PRIMARY KEY,
+  normalized_question TEXT NOT NULL,
+  embedding_model TEXT NOT NULL DEFAULT 'gemini-embedding-001',
+  dimensions INTEGER NOT NULL DEFAULT 768,
+  embedding VECTOR(768) NOT NULL,
+  hit_count BIGINT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_accessed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_query_embedding_cache_last_accessed
+  ON query_embedding_cache(last_accessed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_query_embedding_cache_model_dim
+  ON query_embedding_cache(embedding_model, dimensions);

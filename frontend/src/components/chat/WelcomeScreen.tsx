@@ -46,7 +46,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectPrompt }) 
   ];
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-12 flex flex-col items-center justify-center min-h-[70vh] text-center">
+    <div className="min-h-full max-w-2xl mx-auto px-4 py-6 sm:py-10 flex flex-col text-center">
+      <div className="my-auto flex flex-col items-center w-full">
       {/* Icon Logo */}
       <div className="relative mb-6">
         <div className="w-16 h-16 rounded-2xl bg-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-200">
@@ -105,6 +106,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectPrompt }) 
             </button>
           );
         })}
+      </div>
       </div>
     </div>
   );

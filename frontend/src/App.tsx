@@ -141,7 +141,7 @@ export const App: React.FC = () => {
   const lastUserQuery = [...messages].reverse().find(m => m.role === 'user')?.content;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#fafafa]">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#fafafa]">
       {/* Sidebar */}
       <Sidebar
         conversations={conversations}
@@ -163,9 +163,9 @@ export const App: React.FC = () => {
         />
 
         {/* Chat Body */}
-        <main className="flex-1 overflow-y-auto">
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {errorMessage && (
-            <div className="m-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between">
+            <div className="shrink-0 mx-4 mt-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                 <span>{errorMessage}</span>
@@ -179,15 +179,15 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-col h-full">
+          <div className="flex-1 overflow-y-auto min-h-0">
             {isLoadingMessages ? (
-              <div className="flex-1 flex items-center justify-center">
+              <div className="h-full flex items-center justify-center">
                 <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
               </div>
             ) : messages.length === 0 ? (
               <WelcomeScreen onSelectPrompt={handleSendMessage} />
             ) : (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full">
+              <div className="p-4 sm:p-6 max-w-4xl mx-auto w-full">
                 {messages.map((msg) => (
                   <MessageBubble
                     key={msg.id}
@@ -216,14 +216,14 @@ export const App: React.FC = () => {
                 <div ref={messagesEndRef} />
               </div>
             )}
+          </div>
 
-            {/* Chat Input Bar */}
-            <div className="shrink-0 bg-gradient-to-t from-[#fafafa] via-[#fafafa] to-transparent pt-2">
-              <ChatInput
-                onSendMessage={handleSendMessage}
-                isLoading={isSending}
-              />
-            </div>
+          {/* Chat Input Bar */}
+          <div className="shrink-0 bg-[#fafafa] border-t border-slate-200/60 pt-3">
+            <ChatInput
+              onSendMessage={handleSendMessage}
+              isLoading={isSending}
+            />
           </div>
         </main>
       </div>

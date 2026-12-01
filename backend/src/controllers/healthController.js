@@ -1,0 +1,64 @@
+import { store } from '../database/store.js';
+import { ragClient } from '../services/ragClient.js';
+import { supabaseRag } from '../services/supabaseRag.js';
+import { config } from '../config/env.js';
+
+export const healthController = {
+  async getHealth(req, res) {
+    const ragHealth = config.useSupabase
+      ? await supabaseRag.getHealth()
+      : await ragClient.getHealth();
+
+    const dbHealth = await store.checkHealth();
+    const overallHealthy = ragHealth.status === 'healthy' && dbHealth.status === 'healthy';
+
+    res.json({
+      status: overallHealthy ? 'healthy' : 'degraded',
+      mode: config.useSupabase ? 'supabase-pgvector' : 'local-chroma',
+      nodeBackend: {
+        status: 'online',
+        uptime: process.uptime(),
+        environment: config.nodeEnv
+      },
+      sqliteDatabase: dbHealth,
+      ragService: ragHealth,
+      aiModel: {
+        configured: config.hasGeminiKey || Boolean(ragHealth.geminiConfigured),
+        modelName: config.geminiModel
+      }
+    });
+  },
+
+  async clearAllChats(req, res, next) {
+    try {
+      await store.clearAllChats();
+      res.json({
+        success: true,
+        message: 'All chat conversations and history have been cleared.'
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async clearVectorDatabase(req, res, next) {
+    try {
+      if (config.useSupabase) {
+        return res.status(400).json({
+          success: false,
+          error: 'Clearing Supabase pgvector is restricted to admin SQL / sync_supabase.py.'
+        });
+      }
+      const ragRes = await ragClient.clearVectorStore();
+      const { db } = await import('../database/db.js');
+      db.prepare('UPDATE documents SET chunks_count = 0').run();
+      res.json({
+        success: true,
+        message: 'Vector database cleared successfully.',
+        details: ragRes
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+};

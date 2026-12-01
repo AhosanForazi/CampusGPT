@@ -1,0 +1,71 @@
+import { DatabaseSync } from 'node:sqlite';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { config } from '../config/env.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const dbPath = path.isAbsolute(config.sqliteDbPath)
+  ? config.sqliteDbPath
+  : path.resolve(__dirname, '../../../', config.sqliteDbPath);
+
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+export const db = new DatabaseSync(dbPath);
+
+db.exec(`
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    sources_json TEXT,
+    retrieval_json TEXT,
+    feedback INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    file_size INTEGER DEFAULT 0,
+    page_count INTEGER DEFAULT 0,
+    chunks_count INTEGER DEFAULT 0,
+    status TEXT NOT NULL,
+    error_message TEXT,
+    upload_date TEXT NOT NULL,
+    is_demo INTEGER DEFAULT 0,
+    source_type TEXT DEFAULT 'pdf',
+    source_url TEXT,
+    category TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+`);
+
+// Safe migration for existing SQLite databases
+const existingCols = new Set(db.prepare('PRAGMA table_info(documents)').all().map(r => r.name));
+for (const [col, def] of [
+  ['source_type', "TEXT DEFAULT 'pdf'"],
+  ['source_url', 'TEXT'],
+  ['category', 'TEXT']
+]) {
+  if (!existingCols.has(col)) {
+    db.exec(`ALTER TABLE documents ADD COLUMN ${col} ${def}`);
+  }
+}
+
+console.log(`[Database] SQLite connected and initialized at: ${dbPath}`);

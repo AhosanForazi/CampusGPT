@@ -1,8 +1,17 @@
 import axios from 'axios';
 import { Conversation, Message, DocumentItem, SystemHealth } from '../types';
+import { resolveApiBaseUrl } from '../utils/apiConfig';
 
-const api = axios.create({
-  baseURL: (import.meta as any).env?.VITE_API_BASE_URL || '/api',
+export const API_BASE_URL = resolveApiBaseUrl({
+  envBaseUrl: import.meta.env.VITE_API_BASE_URL,
+  isProd: import.meta.env.PROD
+});
+
+// Safe startup diagnostic (never logs secrets or credentials)
+console.info(`[CampusGPT] API Base URL: ${API_BASE_URL} (mode: ${import.meta.env.MODE})`);
+
+export const api = axios.create({
+  baseURL: API_BASE_URL,
   timeout: 60000,
   headers: {
     'Content-Type': 'application/json'

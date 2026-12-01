@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Databases and Vector Stores
+*.db
+*.sqlite
+*.sqlite3
+data/chroma/
+data/database/
+backend/data/uploads/*
+!backend/data/uploads/.gitkeep
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Build and logs
+dist/
+build/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

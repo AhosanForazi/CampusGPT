@@ -1,0 +1,20 @@
+{
+  "name": "campusgpt",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "frontend": "npm run --prefix frontend dev",
+    "server": "npm run --prefix backend dev",
+    "rag": ".venv\\Scripts\\python.exe rag-service/run.py",
+    "ingest:nstu": ".venv\\Scripts\\python.exe -u rag-service/ingest_nstu.py",
+    "sync:supabase": ".venv\\Scripts\\python.exe -u rag-service/sync_supabase.py",
+    "test:rag": ".venv\\Scripts\\python.exe scripts/test_rag.py",
+    "test:e2e": "node scripts/test_e2e.js",
+    "build:frontend": "npm run --prefix frontend build",
+    "dev:all": "npx concurrently -n \"RAG,BACKEND,FRONTEND\" -c \"magenta,blue,green\" \"npm run rag\" \"npm run server\" \"npm run frontend\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

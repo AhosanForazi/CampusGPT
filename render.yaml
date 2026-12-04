@@ -3,6 +3,7 @@ services:
     name: campusgpt-nstu-backend
     runtime: node
     rootDir: backend
+    region: oregon
     plan: free
     buildCommand: npm install
     startCommand: npm start

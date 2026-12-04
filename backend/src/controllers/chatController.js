@@ -84,8 +84,18 @@ export function createChatController({ ragOverride = null } = {}) {
           }
         } catch (ragErr) {
           console.error('[RAG Service Error]:', ragErr.message);
+          const msgLower = String(ragErr?.message || '').toLowerCase();
+          let userDetail = 'Unable to complete retrieval right now. Please try again shortly.';
+          if (msgLower.includes('user location is not supported') || msgLower.includes('failed_precondition')) {
+            userDetail =
+              'Google Gemini API rejected this request from the backend server region (FAILED_PRECONDITION: User location is not supported). Deploy the Render backend in a supported US region (e.g. Oregon or Ohio).';
+          } else if (msgLower.includes('gemini_api_key')) {
+            userDetail = 'GEMINI_API_KEY is missing or invalid on the backend server.';
+          } else if (msgLower.includes('supabase pgvector query failed')) {
+            userDetail = 'Database vector search failed. Please verify Supabase pgvector RPC and connection settings.';
+          }
           ragResponse = {
-            answer: '⚠️ **Service Communication Issue:** Unable to complete retrieval right now. Please try again shortly.',
+            answer: `⚠️ **Service Communication Issue:** ${userDetail}`,
             sources: [],
             followUps: [],
             retrieval: { chunksRetrieved: 0 },

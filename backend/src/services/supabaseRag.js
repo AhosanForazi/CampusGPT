@@ -22,7 +22,11 @@ STRICT OPERATIONAL DIRECTIVES:
    - Use markdown formatting: bullet points, bold key terms, and markdown tables where dates, fees, departments, or scales are compared.
 5. PREFER THE LATEST INFORMATION ON CONFLICTS: Whenever multiple retrieved sources contain differing dates, deadlines, fees, schedules, or policy versions for the same question, ALWAYS prefer and present the **latest** date, deadline, or most recently revised/updated (\`সংশোধিত\`) information as the definitive primary answer. For example, if one source lists 21 January 2027 and another lists 24 January 2027 for Convocation Day, state **24 January 2027** as the primary answer (preferring the latest date/update), and only briefly mention any earlier superseded date in a short note at the end if helpful—never leave the user with an ambiguous either/or answer.
 6. SOURCE CITATION DISCIPLINE: Never fabricate document names, URLs, or page numbers. Ground every factual claim in the provided numbered sources.
-7. FOLLOW-UP SUGGESTIONS: At the very end of your response, append a <followups>["Question 1", "Question 2", "Question 3", "Question 4"]</followups> block containing a valid JSON array of 3 or 4 concise, directly related follow-up questions grounded in the retrieved NSTU context (written in the same language as the user's question, max ~75 characters each).
+7. TRANSPORT SCHEDULE ACCURACY: When answering transport or bus schedule questions:
+   - Always cite the exact source document title and notice date (e.g., 01 December 2026) plus its effective date ("effective from 01 December 2026 until further instructions", noting that later Transport Pool notices may supersede it).
+   - Clearly distinguish **Regular Student Bus** (শিক্ষার্থী (বাস)), **Staff & Student Bus** (স্টাফ ও শিক্ষার্থী (বাস)), and **Saturday Bus** (শনিবার বাস) schedules—never mix Saturday schedules with regular schedules.
+   - Preserve exact printed times, departure locations, and destinations; never invent or estimate unprinted times.
+8. FOLLOW-UP SUGGESTIONS: At the very end of your response, append a <followups>["Question 1", "Question 2", "Question 3", "Question 4"]</followups> block containing a valid JSON array of 3 or 4 concise, directly related follow-up questions grounded in the retrieved NSTU context (written in the same language as the user's question, max ~75 characters each).
 `.trim();
 
 const STOPWORDS = new Set([
@@ -35,9 +39,49 @@ const STOPWORDS = new Set([
   'কি', 'কী', 'কোন', 'কবে', 'কোথায়', 'কিভাবে', 'সংক্রান্ত', 'তথ্য', 'এবং', 'ও', 'এর', 'থেকে'
 ]);
 
-function extractKeywords(text) {
-  const matches = text.toLowerCase().match(/[\w\u0980-\u09FF]{2,}/g) || [];
-  return matches.filter(t => !STOPWORDS.has(t));
+const BANGLISH_TRANSPORT_EXPANSIONS = {
+  maijdee: ['মাইজদী', 'মাইজদি', 'বাজার'],
+  maijdi: ['মাইজদী', 'মাইজদি', 'বাজার'],
+  chowrasta: ['চৌরাস্তা', 'বেগমগঞ্জ'],
+  chourasta: ['চৌরাস্তা', 'বেগমগঞ্জ'],
+  begumganj: ['বেগমগঞ্জ', 'চৌরাস্তা'],
+  sudharam: ['সুধারাম', 'থানা'],
+  subarnachar: ['সুবর্ণচর'],
+  subornochor: ['সুবর্ণচর'],
+  basurhat: ['বসুর', 'হাট'],
+  bosurhat: ['বসুর', 'হাট'],
+  kabirhat: ['কবির', 'হাট'],
+  kobirhat: ['কবির', 'হাট'],
+  saturday: ['শনিবার'],
+  shonibar: ['শনিবার'],
+  bus: ['বাস', 'পরিবহন'],
+  transport: ['পরিবহন', 'বাস', 'সময়সূচি'],
+  schedule: ['সময়সূচি', 'সময়'],
+  somoysuchi: ['সময়সূচি', 'সময়'],
+  somoy: ['সময়', 'সময়সূচি'],
+  koytay: ['কখন', 'সময়', 'মিঃ'],
+  kokhon: ['কখন', 'সময়'],
+  stoppage: ['স্টপেজ', 'বাসের'],
+  stops: ['স্টপেজ', 'বাসের'],
+  stop: ['স্টপেজ'],
+  campus: ['ক্যাম্পাস', 'নোবিপ্রবি']
+};
+
+export function extractKeywords(text) {
+  const matches = String(text || '').toLowerCase().match(/[\w\u0980-\u09FF]{2,}/g) || [];
+  const base = matches.filter(t => !STOPWORDS.has(t));
+  const expanded = new Set(base);
+  for (const tok of base) {
+    const extras = BANGLISH_TRANSPORT_EXPANSIONS[tok];
+    if (extras) {
+      for (const e of extras) expanded.add(e);
+    }
+  }
+  return Array.from(expanded);
+}
+
+export function isTransportQuery(text) {
+  return /\b(bus|transport|schedule|somoysuchi|maijdee|maijdi|chowrasta|chourasta|begumganj|sudharam|subarnachar|subornochor|basurhat|bosurhat|kabirhat|kobirhat|shonibar|saturday|stoppage|stops|koytay)\b|(বাস|পরিবহন|সময়সূচি|সময়সূচি|স্টপেজ|মাইজদী|মাইজদি|চৌরাস্তা|বেগমগঞ্জ|সুধারাম|সুবর্ণচর|বসুরহাট|বসুর\s*হাট|কবিরহাট|কবির\s*হাট|শনিবার)/i.test(String(text || ''));
 }
 
 function extractAnswerAndFollowups(rawText) {
@@ -285,20 +329,41 @@ export const supabaseRag = {
       );
     }
 
-    // 2. Query Supabase pgvector via match_nstu_chunks RPC
+    // 2. Query Supabase pgvector via match_nstu_chunks RPC (with transport-category candidate boost for Bengali/Banglish queries)
+    const transportIntent = isTransportQuery(question);
+    const effectiveThresh = transportIntent ? Math.min(thresh, 0.25) : thresh;
     const sb = supabaseClient || getSupabase();
     const { data: matches, error } = await sb.rpc('match_nstu_chunks', {
       query_embedding: queryEmbedding,
-      match_threshold: thresh,
+      match_threshold: effectiveThresh,
       match_count: Math.max(k * 4, 24)
     });
     if (error) {
       throw new Error(`Supabase pgvector query failed: ${error.message}`);
     }
 
+    const mergedMatches = [...(matches || [])];
+    if (transportIntent && typeof sb.from === 'function') {
+      try {
+        const { data: transportRows } = await sb
+          .from('nstu_chunks')
+          .select('id, document_id, document_name, chunk_index, page_number, source_type, source_url, category, content')
+          .eq('category', 'transport')
+          .limit(20);
+        const existingIds = new Set(mergedMatches.map(r => r.id));
+        for (const tr of transportRows || []) {
+          if (!existingIds.has(tr.id)) {
+            mergedMatches.push({ ...tr, similarity: 0.35 });
+          }
+        }
+      } catch {
+        // Ignore fallback query issues when transport rows aren't present
+      }
+    }
+
     // 3. Hybrid lexical re-ranking & deduplication
     const keywords = extractKeywords(question);
-    const scored = (matches || []).map(row => {
+    const scored = mergedMatches.map(row => {
       const docName = row.document_name || 'NSTU Document';
       const docText = row.content || '';
       const docLower = `${docName} ${docText}`.toLowerCase();
@@ -311,15 +376,17 @@ export const supabaseRag = {
           if (docLower.includes(kw)) hits++;
           if (docName.toLowerCase().includes(kw)) titleHits++;
         }
-        lexicalBoost = Math.min(0.20, (hits / keywords.length) * 0.14 + (titleHits / keywords.length) * 0.08);
+        lexicalBoost = Math.min(0.35, (hits / keywords.length) * 0.27 + (titleHits / keywords.length) * 0.10);
       }
 
+      const isTransportChunk = row.category === 'transport' || row.source_type === 'official_transport_notice';
+      const categoryBoost = transportIntent && isTransportChunk ? 0.30 : 0;
       const isStub = docText.includes('scanned image document without selectable text');
       const stubPenalty = isStub ? 0.15 : 0;
       const similarity = Number(row.similarity || 0);
 
       return {
-        _combined: similarity + lexicalBoost - stubPenalty,
+        _combined: similarity + lexicalBoost + categoryBoost - stubPenalty,
         chunkId: row.id,
         documentId: row.document_id,
         documentName: docName,
@@ -337,7 +404,10 @@ export const supabaseRag = {
     const sources = [];
     const seen = new Set();
     for (const item of scored) {
-      const dedupKey = `${item.sourceUrl || item.documentId}::${item.page}`;
+      const dedupKey =
+        item.sourceType === 'official_transport_notice' || item.category === 'transport'
+          ? `${item.documentId}::${item.chunkId}`
+          : `${item.sourceUrl || item.documentId}::${item.page}`;
       if (seen.has(dedupKey) && scored.length > k) continue;
       seen.add(dedupKey);
       delete item._combined;
@@ -439,7 +509,10 @@ export const supabaseRag = {
     return {
       success: true,
       conversationId,
-      answer: `⚠️ **AI Generation Notice:** ${lastErr}\n\nThe RAG pipeline retrieved the grounded NSTU sources below.`,
+      answer:
+        String(lastErr || '').toLowerCase().includes('user location is not supported')
+          ? `⚠️ **AI Generation Region Unsupported:** Google Gemini rejected generation from the backend server's current hosting region (\`FAILED_PRECONDITION: User location is not supported\`). Recreate the Render service in a US region (Oregon/Ohio). Retrieved NSTU sources are shown below.`
+          : `⚠️ **AI Generation Notice:** ${lastErr}\n\nThe RAG pipeline retrieved the grounded NSTU sources below.`,
       sources,
       followUps: [],
       retrieval: {
